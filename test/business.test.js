@@ -127,3 +127,32 @@ test('MBusiness: concurrent tariff requests share one invoice; unknown payment b
  assert.equal((await f.req('POST','/account/subscription-orders',body,a.cookie,'same-tariff-command')).statusCode,200);
  assert.equal((await f.req('POST','/admin/billing/cashier',{account_label:'Another Billing',enabled:true},f.admin)).statusCode,409);
 });
+
+test('WhatsApp workspace scopes tokens to the owner and archives a confirmed joined group', async t => {
+  const f = await fixture(t);
+  const owner = await f.reg();
+  const other = await f.reg('owner.two', 'Company Two');
+  const root = '/account/whatsapp-workspace';
+  const token = 'whapi-test-only-channel';
+  const id = '120363123456789@g.us';
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.match(url, /^https:\/\/gate\.whapi\.cloud\//);
+    assert.equal(options.headers.Authorization, 'Bearer ' + token);
+    calls.push([options.method, new URL(url).pathname, options.body && JSON.parse(options.body)]);
+    return Response.json(new URL(url).pathname === '/groups' ? { group_id: id } : { ok: true });
+  });
+  assert.equal((await f.req('GET', root)).statusCode, 401);
+  assert.equal((await f.req('GET', '/whatsapp-workspace')).statusCode, 200);
+  assert.equal((await f.req('PUT', root, { token }, owner.cookie)).statusCode, 200);
+  assert.equal((await f.req('GET', root, undefined, other.cookie)).json().configured, false);
+  const secret = f.store.db.prepare('SELECT secret FROM whatsapp_workspaces').get().secret;
+  assert.ok(!secret.includes(token));
+  const joined = await f.req('POST', root + '/join', { link: 'https://chat.whatsapp.com/TestInviteCode12345678' }, owner.cookie);
+  assert.deepEqual(joined.json(), { state: 'archived', id });
+  assert.deepEqual(calls, [
+    ['GET', '/health', undefined],
+    ['PUT', '/groups', { invite_code: 'TestInviteCode12345678' }],
+    ['POST', '/chats/' + encodeURIComponent(id), { archive: true }]
+  ]);
+});

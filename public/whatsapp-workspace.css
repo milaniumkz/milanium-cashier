@@ -1,0 +1,18 @@
+.wa{width:min(1150px,calc(100% - 32px));margin:30px auto 60px;color:#162b3c}
+.wa h1{font-size:clamp(26px,5vw,42px);margin:0 0 16px}
+.wa .panel{padding:18px;margin:12px 0}
+.wa-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0}
+.wa-actions [aria-pressed=true]{background:#19364b;color:white}
+.wa-columns{display:grid;grid-template-columns:minmax(210px,1fr) minmax(0,2.3fr);gap:14px}
+.wa-list,.wa-messages{list-style:none;padding:0;overflow-wrap:anywhere}
+.wa-list button{width:100%;text-align:left;margin:3px 0}
+.wa-messages{max-height:52vh;overflow:auto}
+.wa-messages li{background:#edf3f7;margin:8px 0;padding:10px;border-radius:10px}
+.wa-messages li[data-own=true]{background:#e3edf8;margin-left:10%}
+.wa-messages p{white-space:pre-wrap;margin:5px 0}
+.wa fieldset{border:1px solid #c3d3df;margin:12px 0;padding:12px}
+#recipients label{display:flex;align-items:center;gap:8px}
+#recipients input{width:auto}
+#qr{display:block;max-width:100%;height:auto}
+.wa [hidden]{display:none!important}
+@media(max-width:690px){.wa-columns{grid-template-columns:1fr}}

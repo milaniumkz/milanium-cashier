@@ -1,3 +1,4 @@
+import {registerWhatsAppWorkspace} from './whatsapp-workspace.js';
 import {createTeam} from './team.js';
 import {ServiceWallet} from './service-wallet.js';
 import {registerSocial} from './social.js';
@@ -95,6 +96,7 @@ export function registerBusiness(app,{store,config,driver,worker,create,admin,so
  async function issue(user,reply){const value=token();store.db.prepare('DELETE FROM business_sessions WHERE expires_at<?').run(now());store.db.prepare('INSERT INTO business_sessions VALUES(?,?,?)').run(hash(value),user.id,now()+12*3600000);reply.setCookie('mb_session',value,cookieOptions);}
  const team=createTeam({store,config,passwordHash,passwordMatches,dummyHash,cookieOptions});app.decorate('teamAccess',team);
  const member=async req=>{let u=store.db.prepare('SELECT u.id,u.login,u.merchant_id FROM business_sessions s JOIN business_users u ON u.id=s.user_id WHERE s.hash=? AND s.expires_at>?').get(hash(req.cookies.mb_session||''),now());if(u)u={...u,is_owner:true,role:'owner',version:1,permissions:['*'],owner_id:u.id,owner_login:u.login};else u=team.member(req.cookies.mb_session);if(!u)throw new AppError('UNAUTHORIZED','Войдите в MBusiness.',401);req.member=u;req.company=store.merchant(u.merchant_id);if(!req.company)throw new AppError('UNAUTHORIZED','Компания недоступна.',401);if(!u.is_owner)team.rootAccess(req,u);};
+ registerWhatsAppWorkspace(app,{store,config,member});
  registerPublishing(app,{store,config,member,admin,provider:publishingProvider,background});
  registerSocial(app,{store,config,member,admin,provider:socialProvider,telegram:socialTelegram,background});
  registerAI(app,{store,config,member,admin,createInvoice:create,client:aiClient,commerce:aiCommerce,background});

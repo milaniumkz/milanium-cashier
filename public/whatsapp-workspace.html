@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Переписки WhatsApp · MBusiness</title>
+<link rel="stylesheet" href="/assets/business.css">
+<link rel="stylesheet" href="/assets/whatsapp-workspace.css">
+<script type="module" src="/assets/whatsapp-workspace.js"></script>
+</head>
+<body class="docs-body">
+<header class="docs-header"><a class="logo" href="/#social"><span class="logo-mark">M</span>MBusiness</a><a href="/#social">Каналы общения</a></header>
+<main class="wa">
+<h1>Переписки WhatsApp</h1>
+<p id="notice" role="status"></p>
+<section id="connection" class="panel form-card" hidden>
+<h2>Подключение через Whapi.Cloud</h2>
+<p>Переписки, группы и отправка работают через канал Whapi.Cloud. Используйте канал, к которому у вас есть доступ.</p>
+<form id="connect"><label>Токен канала<input name="token" type="password" required autocomplete="off" maxlength="1024"></label><button class="primary">Сохранить токен</button> <a href="https://panel.whapi.cloud/" target="_blank" rel="noopener">Открыть Whapi.Cloud</a></form>
+<div class="wa-actions" id="linked" hidden><button type="button" id="qr-button" class="secondary">Показать QR для входа</button><button type="button" id="disconnect" class="secondary">Удалить токен из MBusiness</button></div>
+<div id="qr-area" hidden><p>В WhatsApp откройте «Связанные устройства» → «Привязка устройства» и отсканируйте код. Затем обновите список.</p><img id="qr" width="280" height="280" alt="QR привязки WhatsApp через Whapi.Cloud"></div>
+</section>
+<section id="workspace" hidden>
+<nav class="wa-actions" aria-label="Разделы">
+<button type="button" data-view="chats" class="secondary">Переписки</button><button type="button" data-view="groups" class="secondary">Группы</button><button type="button" data-view="archive" class="secondary">Архив</button><button type="button" data-view="compose" class="secondary">Рассылка</button><button id="refresh" type="button" class="secondary">Обновить</button>
+</nav>
+<section id="join-panel" class="panel form-card" hidden>
+<form id="join"><label>Ссылки приглашений<textarea name="links" placeholder="https://chat.whatsapp.com/…" required></textarea></label><button class="primary">Вступить и архивировать</button></form>
+<ol id="join-results"></ol>
+</section>
+<div id="inbox" class="wa-columns">
+<section class="panel form-card"><label>Поиск по загруженному списку<input id="search" type="search"></label><ul id="items" class="wa-list"></ul><button id="more" type="button" class="secondary" hidden>Загрузить ещё</button></section>
+<section id="conversation" class="panel form-card" hidden>
+<h2 id="chat-name"></h2>
+<div class="wa-actions"><button id="older" type="button" class="secondary" hidden>Ранние сообщения</button><button id="archive" type="button" class="secondary" hidden></button></div>
+<ol id="messages" class="wa-messages"></ol>
+<form id="labels" hidden><label>Город<input name="city" maxlength="80"></label><label>Тематика<input name="topic" maxlength="80"></label><button class="secondary">Сохранить категории</button></form>
+<form id="send"><label>Сообщение<textarea name="text" maxlength="4000"></textarea></label><label>Фото<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label><button class="primary">Отправить</button></form>
+</section>
+</div>
+<section id="compose" class="panel form-card" hidden>
+<h2>Рассылка по группам</h2>
+<form id="campaign">
+<div class="wa-actions"><label>Город<select id="city"></select></label><label>Тематика<select id="topic"></select></label></div>
+<fieldset><legend>Группы</legend><div id="recipients"></div><button type="button" id="more-groups" class="secondary" hidden>Загрузить ещё группы</button></fieldset>
+<label>Текст<textarea name="text" maxlength="4000"></textarea></label>
+<label>Фото<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
+<button class="primary">Отправить выбранным группам</button>
+</form>
+<ol id="campaign-results"></ol>
+</section>
+</section>
+</main>
+</body>
+</html>
