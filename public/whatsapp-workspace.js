@@ -10,6 +10,8 @@ let selected;
 let messageNext = null;
 let busy = false;
 let qrUrl;
+let directChannel = false;
+let importTimer;
 const recipients = new Set();
 
 async function api(path = '', method = 'GET', body, binary = false) {
@@ -51,6 +53,8 @@ function hideQR() {
 
 async function configure() {
   const { configured, legacy, direct } = await api();
+  directChannel = direct;
+  get('group-import').hidden = !direct;
   get('connection').hidden = direct;
   get('linked').hidden = !legacy;
   get('workspace').hidden = !configured;
@@ -64,7 +68,7 @@ async function loadChats(offset = 0) {
 }
 
 async function loadGroups(offset = 0) {
-  const data = await api('/groups?offset=' + offset);
+  const data = await api('/groups?offset=' + offset + (directChannel && view === 'compose' ? '&all=1' : ''));
   groups = offset ? groups.concat(data.groups) : data.groups;
   groupNext = data.next;
 }
@@ -106,12 +110,17 @@ function renderRecipients() {
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.checked = recipients.has(group.id);
-    checkbox.onchange = () => checkbox.checked ? recipients.add(group.id) : recipients.delete(group.id);
+    checkbox.onchange = () => {
+      if (checkbox.checked) recipients.add(group.id);
+      else recipients.delete(group.id);
+      get('selected-groups').textContent = 'Выбрано групп: ' + recipients.size;
+    };
     const label = document.createElement('label');
     label.append(checkbox, group.name);
     return label;
   }));
   if (!filtered.length) get('recipients').append(text('p', 'Групп в этом списке пока нет.'));
+  get('selected-groups').textContent = 'Выбрано групп: ' + recipients.size;
   get('more-groups').hidden = groupNext === null;
 }
 
@@ -234,7 +243,10 @@ for (const button of document.querySelectorAll('[data-view]')) button.onclick = 
   get('compose').hidden = view !== 'compose';
   await refresh();
 });
-get('refresh').onclick = () => run(refresh);
+get('refresh').onclick = () => run(async () => {
+  if (view === 'groups' && directChannel) await importStatus();
+  await refresh();
+});
 get('search').oninput = renderList;
 get('city').onchange = renderRecipients;
 get('topic').onchange = renderRecipients;
@@ -279,6 +291,60 @@ submit('join', async form => {
   }
   await refresh();
 });
+const importStates = {
+  pending: 'в очереди', processing: 'в работе', archived: 'в архиве',
+  archive_unconfirmed: 'архивирование не подтверждено', unconfirmed: 'вступление не подтверждено',
+  unavailable: 'приглашение недоступно'
+};
+
+async function importStatus() {
+  clearTimeout(importTimer);
+  const { enabled, counts, recent } = await api('/group-import');
+  get('import-progress').textContent = Object.entries(importStates)
+    .map(([state, label]) => label + ' · ' + (counts[state] || 0)).join('  |  ');
+  get('import-recent').replaceChildren(...recent.map(item =>
+    text('li', (item.name || 'Приглашение …' + item.code.slice(-6)) + ' · ' + importStates[item.state])
+  ));
+  get('import-start').hidden = enabled || !counts.pending;
+  get('import-pause').hidden = !enabled;
+  if (enabled && view === 'groups') {
+    importTimer = setTimeout(() => importStatus().catch(error => { notice.textContent = error.message; }), 8000);
+  }
+}
+
+submit('import-file', async form => {
+  const file = form.elements.invites.files[0];
+  if (!file || file.size > 8 * 1024 * 1024) throw new Error('Выберите JSON до 8 МБ.');
+  const data = JSON.parse(await file.text());
+  if (!Array.isArray(data?.links)) throw new Error('Выберите выгрузку, в которой есть список links.');
+  const codes = new Set();
+  for (const item of data.links) {
+    if ((item?.type && item.type !== 'whatsapp_invite') || typeof item?.url !== 'string') continue;
+    const match = /^https:\/\/chat\.whatsapp\.com\/([A-Za-z0-9]{14,22})\/?(?:[?#][^\s]*)?$/.exec(item.url.trim());
+    if (match) codes.add(match[1]);
+  }
+  if (!codes.size) throw new Error('В файле нет подходящих приглашений WhatsApp.');
+  const items = [...codes];
+  let added = 0;
+  for (let offset = 0; offset < items.length; offset += 100) {
+    const result = await api('/group-import', 'POST', { codes: items.slice(offset, offset + 100) });
+    added += result.added;
+    notice.textContent = 'Обработано ' + Math.min(offset + 100, items.length) + ' из ' + items.length + ' приглашений.';
+  }
+  notice.textContent = 'Добавлено в очередь: ' + added + '. Приглашений в файле: ' + items.length + '.';
+  form.reset();
+  await importStatus();
+});
+
+get('import-start').onclick = () => run(async () => {
+  await api('/group-import', 'PUT', { run: true });
+  await importStatus();
+});
+get('import-pause').onclick = () => run(async () => {
+  await api('/group-import', 'PUT', { run: false });
+  await importStatus();
+});
+
 submit('campaign', async form => {
   const destinations = [...recipients];
   if (!destinations.length || destinations.length > 20) throw new Error('Выберите от 1 до 20 групп.');

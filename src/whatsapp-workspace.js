@@ -1,3 +1,4 @@
+import { groupCategories, registerWhatsAppGroupImport } from './whatsapp-group-import.js';
 import { createWhatsAppChannel } from './whatsapp-channel.js';
 import { z } from 'zod';
 import { AppError } from './db.js';
@@ -49,11 +50,10 @@ async function provider(token, path, { method = 'GET', body, accept = 'applicati
   catch { throw new AppError('WHATSAPP_INVALID_RESPONSE', 'Whapi.Cloud вернул неожиданный ответ. Проверьте результат перед повтором.', 502); }
 }
 
-export function registerWhatsAppWorkspace(app, { store, config, member }) {
+export function registerWhatsAppWorkspace(app, { store, config, member, background }) {
   const db = store.db;
   const channel = createWhatsAppChannel({ store, config });
   const direct = id => channel.status(id).state === 'connected';
-  app.addHook('onClose', async () => channel.close());
   db.exec(`
     CREATE TABLE IF NOT EXISTS whatsapp_workspaces (
       merchant_id TEXT PRIMARY KEY REFERENCES merchants(id), secret TEXT NOT NULL
@@ -88,6 +88,9 @@ export function registerWhatsAppWorkspace(app, { store, config, member }) {
   };
   const action = { preHandler: owner };
   const rate = { preHandler: owner, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } };
+
+  const closeImport = registerWhatsAppGroupImport(app, { root, store, channel, action, background });
+  app.addHook('onClose', async () => { await closeImport(); channel.close(); });
 
   app.get(root, action, async req => {
     const id = req.company.id;
@@ -130,13 +133,16 @@ export function registerWhatsAppWorkspace(app, { store, config, member }) {
     const id = req.company.id;
     const connected = direct(id);
     const token = connected ? null : tokenFor(req);
-    const data = connected ? { groups: (await withChannel(() => channel.groups(id))).slice(offset, offset + 100) } :
+    const all = connected && req.query.all === '1';
+    const data = connected ? { groups: (await withChannel(() => channel.groups(id))).slice(offset, all ? undefined : offset + 100) } :
       await provider(token, '/groups?count=100&offset=' + offset);
     const tags = db.prepare('SELECT chat_id,city,topic FROM whatsapp_group_labels WHERE merchant_id=? AND channel=?').all(id, connected ? channel.identity(id) : hash(token));
     const byId = new Map(tags.map(tag => [tag.chat_id, tag]));
-    return { groups: (data.groups || []).filter(group => groupId.safeParse(group.id).success).map(group => ({
-      id: group.id, name: group.name || group.subject || group.id, city: byId.get(group.id)?.city || '', topic: byId.get(group.id)?.topic || ''
-    })), next: (data.groups || []).length === 100 ? offset + 100 : null };
+    return { groups: (data.groups || []).filter(group => groupId.safeParse(group.id).success).map(group => {
+      const name = group.name || group.subject || group.id;
+      const categories = byId.get(group.id) || groupCategories(name);
+      return { id: group.id, name, city: categories.city, topic: categories.topic };
+    }), next: !all && (data.groups || []).length === 100 ? offset + 100 : null };
   });
   app.put(root + '/groups/:id/labels', action, async req => {
     const id = groupId.parse(req.params.id);
@@ -153,7 +159,7 @@ export function registerWhatsAppWorkspace(app, { store, config, member }) {
     const connected = direct(id);
     const token = connected ? null : tokenFor(req);
     const invite_code = new URL(link).pathname.slice(1);
-    const result = connected ? { group_id: await withChannel(() => channel.join(id, invite_code)) } :
+    const result = connected ? { group_id: (await withChannel(() => channel.join(id, invite_code)))?.id } :
       await provider(token, '/groups', { method: 'PUT', body: { invite_code } });
     const group = groupId.safeParse(result.id ?? result.group_id ?? result.group?.id);
     if (!group.success) return { state: 'unconfirmed' };

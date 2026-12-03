@@ -199,8 +199,9 @@ export function createWhatsAppChannel({ store, config, socketFactory = makeSocke
     join: async (id, code) => {
       const { socket } = ready(id);
       const jid = await socket.groupAcceptInvite(code);
-      if (jid) await socket.groupMetadata(jid);
-      return jid;
+      if (!jid) return null;
+      const group = await socket.groupMetadata(jid);
+      return { id: jid, name: group.subject || jid };
     },
     archive,
     send: async (id, jid, text, image) => {

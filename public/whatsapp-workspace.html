@@ -29,6 +29,16 @@
 <section id="join-panel" class="panel form-card" hidden>
 <form id="join"><label>Ссылки приглашений<textarea name="links" placeholder="https://chat.whatsapp.com/…" required></textarea></label><button class="primary">Вступить и архивировать</button></form>
 <ol id="join-results"></ol>
+<section id="group-import" hidden>
+<h2>Импорт приглашений из Telegram</h2>
+<form id="import-file">
+<label>Выгрузка ссылок в JSON<input type="file" name="invites" accept=".json,application/json" required></label>
+<button class="primary">Загрузить список</button>
+</form>
+<p id="import-progress" role="status"></p>
+<div class="wa-actions"><button id="import-start" type="button" class="primary">Начать вступление и архивацию</button><button id="import-pause" type="button" class="secondary">Пауза</button></div>
+<ol id="import-recent"></ol>
+</section>
 </section>
 <div id="inbox" class="wa-columns">
 <section class="panel form-card"><label>Поиск по загруженному списку<input id="search" type="search"></label><ul id="items" class="wa-list"></ul><button id="more" type="button" class="secondary" hidden>Загрузить ещё</button></section>
@@ -44,7 +54,7 @@
 <h2>Рассылка по группам</h2>
 <form id="campaign">
 <div class="wa-actions"><label>Город<select id="city"></select></label><label>Тематика<select id="topic"></select></label></div>
-<fieldset><legend>Группы</legend><div id="recipients"></div><button type="button" id="more-groups" class="secondary" hidden>Загрузить ещё группы</button></fieldset>
+<fieldset><legend>Группы</legend><p id="selected-groups" role="status"></p><div id="recipients"></div><button type="button" id="more-groups" class="secondary" hidden>Загрузить ещё группы</button></fieldset>
 <label>Текст<textarea name="text" maxlength="4000"></textarea></label>
 <label>Фото<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
 <button class="primary">Отправить выбранным группам</button>
