@@ -50,9 +50,9 @@ function hideQR() {
 }
 
 async function configure() {
-  const { configured } = await api();
-  get('connection').hidden = false;
-  get('linked').hidden = !configured;
+  const { configured, legacy, direct } = await api();
+  get('connection').hidden = direct;
+  get('linked').hidden = !legacy;
   get('workspace').hidden = !configured;
   if (configured) await refresh();
 }
@@ -261,7 +261,7 @@ submit('labels', async form => {
 submit('send', async form => {
   await api(route(selected.id) + '/send', 'POST', await payload(form));
   form.reset();
-  notice.textContent = 'Whapi.Cloud принял сообщение.';
+  notice.textContent = 'Сообщение принято к отправке.';
   await messages();
 });
 submit('join', async form => {
@@ -292,7 +292,7 @@ submit('campaign', async form => {
     try {
       await api(route(id) + '/send', 'POST', body);
       recipients.delete(id);
-      item.append(' · Принято провайдером');
+      item.append(' · Принято к отправке');
     } catch (error) { item.append(' · ' + error.message); }
   }
   renderRecipients();

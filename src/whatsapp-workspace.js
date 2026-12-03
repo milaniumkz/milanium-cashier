@@ -1,3 +1,4 @@
+import { createWhatsAppChannel } from './whatsapp-channel.js';
 import { z } from 'zod';
 import { AppError } from './db.js';
 import { hash, seal, unseal } from './crypto.js';
@@ -50,6 +51,9 @@ async function provider(token, path, { method = 'GET', body, accept = 'applicati
 
 export function registerWhatsAppWorkspace(app, { store, config, member }) {
   const db = store.db;
+  const channel = createWhatsAppChannel({ store, config });
+  const direct = id => channel.status(id).state === 'connected';
+  app.addHook('onClose', async () => channel.close());
   db.exec(`
     CREATE TABLE IF NOT EXISTS whatsapp_workspaces (
       merchant_id TEXT PRIMARY KEY REFERENCES merchants(id), secret TEXT NOT NULL
@@ -68,14 +72,34 @@ export function registerWhatsAppWorkspace(app, { store, config, member }) {
   const saved = merchant => db.prepare('SELECT secret FROM whatsapp_workspaces WHERE merchant_id=?').get(merchant);
   const tokenFor = req => {
     const id = req.company.id;
+    if (channel.status(id).state !== 'disconnected') {
+      throw new AppError('WHATSAPP_NOT_CONNECTED', 'Возобновите подключение WhatsApp по QR.', 409);
+    }
     const connection = saved(id);
     if (!connection) throw new AppError('WHATSAPP_NOT_CONFIGURED', 'Сохраните токен канала Whapi.Cloud.', 409);
     return unseal(connection.secret, config.key, scope(id));
   };
+  const withChannel = async operation => {
+    try { return await operation(); }
+    catch (error) {
+      if (error instanceof AppError) throw error;
+      throw new AppError('WHATSAPP_OPERATION_UNCONFIRMED', 'WhatsApp не подтвердил действие. Проверьте результат перед повтором.', 502);
+    }
+  };
   const action = { preHandler: owner };
   const rate = { preHandler: owner, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } };
 
-  app.get(root, action, async req => ({ configured: Boolean(saved(req.company.id)) }));
+  app.get(root, action, async req => {
+    const id = req.company.id;
+    const state = channel.status(id).state;
+    return { configured: direct(id) || (state === 'disconnected' && Boolean(saved(id))), legacy: Boolean(saved(id)), direct: direct(id) };
+  });
+  app.get(root + '/channel', action, async req => channel.status(req.company.id));
+  app.post(root + '/channel', rate, async req => {
+    channel.start(req.company.id);
+    return channel.status(req.company.id);
+  });
+  app.get(root + '/channel/qr', rate, async (req, reply) => reply.type('image/png').send(await channel.qr(req.company.id)));
   app.put(root, action, async req => {
     const { token } = z.object({ token: z.string().trim().min(16).max(1024).regex(/^[A-Za-z0-9_.~+\/=-]+$/) }).strict().parse(req.body);
     await provider(token, '/health?wakeup=false');
@@ -94,16 +118,21 @@ export function registerWhatsAppWorkspace(app, { store, config, member }) {
   });
   app.get(root + '/chats', action, async req => {
     const { offset } = page.parse(req.query);
-    const data = await provider(tokenFor(req), '/chats?count=100&offset=' + offset);
+    const id = req.company.id;
+    const data = direct(id) ? { chats: channel.chats(id).slice(offset, offset + 100) } :
+      await provider(tokenFor(req), '/chats?count=100&offset=' + offset);
     return { chats: (data.chats || []).filter(chat => chatId.safeParse(chat.id).success).map(chat => ({
       id: chat.id, name: chat.name || chat.id, archived: Boolean(chat.archive ?? chat.archived)
     })), next: (data.chats || []).length === 100 ? offset + 100 : null };
   });
   app.get(root + '/groups', action, async req => {
     const { offset } = page.parse(req.query);
-    const token = tokenFor(req);
-    const data = await provider(token, '/groups?count=100&offset=' + offset);
-    const tags = db.prepare('SELECT chat_id,city,topic FROM whatsapp_group_labels WHERE merchant_id=? AND channel=?').all(req.company.id, hash(token));
+    const id = req.company.id;
+    const connected = direct(id);
+    const token = connected ? null : tokenFor(req);
+    const data = connected ? { groups: (await withChannel(() => channel.groups(id))).slice(offset, offset + 100) } :
+      await provider(token, '/groups?count=100&offset=' + offset);
+    const tags = db.prepare('SELECT chat_id,city,topic FROM whatsapp_group_labels WHERE merchant_id=? AND channel=?').all(id, connected ? channel.identity(id) : hash(token));
     const byId = new Map(tags.map(tag => [tag.chat_id, tag]));
     return { groups: (data.groups || []).filter(group => groupId.safeParse(group.id).success).map(group => ({
       id: group.id, name: group.name || group.subject || group.id, city: byId.get(group.id)?.city || '', topic: byId.get(group.id)?.topic || ''
@@ -111,22 +140,26 @@ export function registerWhatsAppWorkspace(app, { store, config, member }) {
   });
   app.put(root + '/groups/:id/labels', action, async req => {
     const id = groupId.parse(req.params.id);
-    const token = tokenFor(req);
+    const channelKey = direct(req.company.id) ? channel.identity(req.company.id) : hash(tokenFor(req));
     const { city, topic } = labels.parse(req.body);
     db.prepare(`INSERT INTO whatsapp_group_labels VALUES (?,?,?,?,?)
       ON CONFLICT (merchant_id,channel,chat_id) DO UPDATE SET city=excluded.city,topic=excluded.topic`)
-      .run(req.company.id, hash(token), id, city, topic);
+      .run(req.company.id, channelKey, id, city, topic);
     return { ok: true };
   });
   app.post(root + '/join', rate, async req => {
     const { link } = z.object({ link: z.string().trim().regex(/^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9]{14,22}(?:\?[^\s]*)?$/) }).strict().parse(req.body);
-    const token = tokenFor(req);
+    const id = req.company.id;
+    const connected = direct(id);
+    const token = connected ? null : tokenFor(req);
     const invite_code = new URL(link).pathname.slice(1);
-    const result = await provider(token, '/groups', { method: 'PUT', body: { invite_code } });
+    const result = connected ? { group_id: await withChannel(() => channel.join(id, invite_code)) } :
+      await provider(token, '/groups', { method: 'PUT', body: { invite_code } });
     const group = groupId.safeParse(result.id ?? result.group_id ?? result.group?.id);
     if (!group.success) return { state: 'unconfirmed' };
     try {
-      await provider(token, '/chats/' + encodeURIComponent(group.data), { method: 'POST', body: { archive: true } });
+      if (connected) await channel.archive(id, group.data, true);
+      else await provider(token, '/chats/' + encodeURIComponent(group.data), { method: 'POST', body: { archive: true } });
       return { state: 'archived', id: group.data };
     } catch {
       return { state: 'archive_unconfirmed', id: group.data };
@@ -135,6 +168,10 @@ export function registerWhatsAppWorkspace(app, { store, config, member }) {
   app.get(root + '/chats/:id/messages', action, async req => {
     const id = chatId.parse(req.params.id);
     const { offset } = page.parse(req.query);
+    if (direct(req.company.id)) {
+      const messages = channel.messages(req.company.id, id).slice(offset, offset + 50);
+      return { messages, next: messages.length === 50 ? offset + 50 : null };
+    }
     const data = await provider(tokenFor(req), '/messages/list/' + encodeURIComponent(id) + '?count=50&offset=' + offset);
     const messages = data.messages || [];
     return { messages: messages.map(item => ({
@@ -145,12 +182,17 @@ export function registerWhatsAppWorkspace(app, { store, config, member }) {
   app.post(root + '/chats/:id/archive', rate, async req => {
     const id = chatId.parse(req.params.id);
     const body = z.object({ archive: z.boolean() }).strict().parse(req.body);
-    await provider(tokenFor(req), '/chats/' + encodeURIComponent(id), { method: 'POST', body });
+    if (direct(req.company.id)) await withChannel(() => channel.archive(req.company.id, id, body.archive));
+    else await provider(tokenFor(req), '/chats/' + encodeURIComponent(id), { method: 'POST', body });
     return { ok: true };
   });
   app.post(root + '/chats/:id/send', { ...rate, bodyLimit: 4400000 }, async req => {
     const to = chatId.parse(req.params.id);
     const { text, image } = message.parse(req.body);
+    if (direct(req.company.id)) {
+      await withChannel(() => channel.send(req.company.id, to, text, image));
+      return { accepted: true };
+    }
     const body = image ? { to, media: image, caption: text } : { to, body: text };
     const result = await provider(tokenFor(req), '/messages/' + (image ? 'image' : 'text'), { method: 'POST', body });
     if (result.sent === false) throw new AppError('WHATSAPP_SEND_FAILED', 'Whapi.Cloud не подтвердил отправку.', 502);

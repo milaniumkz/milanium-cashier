@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Подключить WhatsApp · MBusiness</title>
+  <link rel="stylesheet" href="/assets/business.css">
+  <link rel="stylesheet" href="/assets/whatsapp-workspace.css">
+  <script type="module" src="/assets/whatsapp-channel-connect.js"></script>
+</head>
+<body class="docs-body">
+  <header class="docs-header"><a class="logo" href="/#social"><span class="logo-mark">M</span>MBusiness</a></header>
+  <main class="wa">
+    <h1>Подключить WhatsApp</h1>
+    <section class="panel form-card">
+      <p id="status" role="status">Проверяем подключение…</p>
+      <p id="login" hidden><a href="/#social">Войти в MBusiness</a> и вернуться на эту страницу.</p>
+      <button id="pair" class="primary" type="button" hidden>Показать QR</button>
+      <div id="code" hidden>
+        <p>На телефоне откройте WhatsApp → Связанные устройства → Привязка устройства. Отсканируйте QR с этого экрана.</p>
+        <img id="qr" width="360" height="360" alt="QR для привязки WhatsApp к MBusiness">
+      </div>
+      <p id="open" hidden><a href="/whatsapp-workspace" class="primary">Открыть группы и переписки</a></p>
+    </section>
+  </main>
+</body>
+</html>

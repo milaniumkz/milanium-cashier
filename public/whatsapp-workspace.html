@@ -13,12 +13,14 @@
 <main class="wa">
 <h1>Переписки WhatsApp</h1>
 <p id="notice" role="status"></p>
+<p><a href="/whatsapp-connect" class="primary">Подключить WhatsApp по QR</a></p>
 <section id="connection" class="panel form-card" hidden>
-<h2>Подключение через Whapi.Cloud</h2>
+<details><summary>Подключение через Whapi.Cloud</summary>
 <p>Переписки, группы и отправка работают через канал Whapi.Cloud. Используйте канал, к которому у вас есть доступ.</p>
 <form id="connect"><label>Токен канала<input name="token" type="password" required autocomplete="off" maxlength="1024"></label><button class="primary">Сохранить токен</button> <a href="https://panel.whapi.cloud/" target="_blank" rel="noopener">Открыть Whapi.Cloud</a></form>
 <div class="wa-actions" id="linked" hidden><button type="button" id="qr-button" class="secondary">Показать QR для входа</button><button type="button" id="disconnect" class="secondary">Удалить токен из MBusiness</button></div>
 <div id="qr-area" hidden><p>В WhatsApp откройте «Связанные устройства» → «Привязка устройства» и отсканируйте код. Затем обновите список.</p><img id="qr" width="280" height="280" alt="QR привязки WhatsApp через Whapi.Cloud"></div>
+</details>
 </section>
 <section id="workspace" hidden>
 <nav class="wa-actions" aria-label="Разделы">
