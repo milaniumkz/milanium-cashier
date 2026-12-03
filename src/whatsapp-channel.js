@@ -1,3 +1,4 @@
+import { joinError, joinReply } from './whatsapp-join-result.js';
 import makeSocket, { Browsers, BufferJSON, DisconnectReason, initAuthCreds, proto } from '@whiskeysockets/baileys';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { getProxyForUrl } from 'proxy-from-env';
@@ -197,11 +198,23 @@ export function createWhatsAppChannel({ store, config, socketFactory = makeSocke
         item.message?.imageMessage?.caption || '', type: Object.keys(item.message || {})[0] || ''
     })),
     join: async (id, code) => {
-      const { socket } = ready(id);
-      const jid = await socket.groupAcceptInvite(code);
-      if (!jid) return null;
-      const group = await socket.groupMetadata(jid);
-      return { id: jid, name: group.subject || jid };
+      let socket;
+      try {
+        socket = ready(id).socket;
+        if (!socket.ws.isOpen) return joinError({ message: 'Connection Closed' });
+        const reply = await socket.query({
+          tag: 'iq', attrs: { type: 'set', xmlns: 'w:g2', to: '@g.us' },
+          content: [{ tag: 'invite', attrs: { code } }]
+        }, 20000);
+        if (!reply) return joinError({ output: { statusCode: 408 } });
+        const result = joinReply(reply);
+        if (result.state !== 'joined' || result.name) return result;
+        try { result.name = (await socket.groupMetadata(result.id)).subject; }
+        catch { /* A failed lookup must not overwrite the successful join response. */ }
+        return result;
+      } catch (error) {
+        return joinError(error);
+      }
     },
     archive,
     send: async (id, jid, text, image) => {

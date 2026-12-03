@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AppError } from './db.js';
+import { joinError } from './whatsapp-join-result.js';
 
 const invite = z.string().regex(/^[A-Za-z0-9]{14,22}$/);
 const imports = z.object({ codes: z.array(invite).min(1).max(100) }).strict();
@@ -39,27 +40,32 @@ export function registerWhatsAppGroupImport(app, { root, store, channel, action,
     );
     CREATE TABLE IF NOT EXISTS whatsapp_group_invites (
       merchant_id TEXT NOT NULL REFERENCES merchants(id), channel TEXT NOT NULL,
-      code TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', name TEXT,
+      code TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', name TEXT, detail TEXT,
       updated_at INTEGER NOT NULL, PRIMARY KEY (merchant_id,channel,code)
     );
     CREATE INDEX IF NOT EXISTS whatsapp_group_invites_pending ON whatsapp_group_invites(merchant_id,channel,state,updated_at);
-    UPDATE whatsapp_group_invites SET state='unconfirmed' WHERE state='processing';
   `);
+  if (!db.prepare('PRAGMA table_info(whatsapp_group_invites)').all().some(column => column.name === 'detail')) {
+    db.exec('ALTER TABLE whatsapp_group_invites ADD COLUMN detail TEXT');
+  }
+  db.prepare("UPDATE whatsapp_group_invites SET state='interrupted', detail=? WHERE state='processing'")
+    .run('Сервер перезапустился во время попытки. Ответ WhatsApp не сохранён.');
   const base = root + '/group-import';
   const account = req => [req.company.id, channel.identity(req.company.id)];
   const enabled = db.prepare('SELECT enabled FROM whatsapp_group_imports WHERE merchant_id=? AND channel=?');
   const ensure = db.prepare('INSERT INTO whatsapp_group_imports (merchant_id,channel) VALUES (?,?) ON CONFLICT DO NOTHING');
   const enqueue = db.prepare('INSERT INTO whatsapp_group_invites (merchant_id,channel,code,updated_at) VALUES (?,?,?,?) ON CONFLICT DO NOTHING');
   const setEnabled = db.prepare('UPDATE whatsapp_group_imports SET enabled=? WHERE merchant_id=? AND channel=?');
-  const setState = db.prepare('UPDATE whatsapp_group_invites SET state=?, name=?, updated_at=? WHERE merchant_id=? AND channel=? AND code=?');
-  const next = db.prepare("SELECT code FROM whatsapp_group_invites WHERE merchant_id=? AND channel=? AND state='pending' ORDER BY updated_at,rowid LIMIT 1");
+  const setState = db.prepare('UPDATE whatsapp_group_invites SET state=?, name=?, detail=?, updated_at=? WHERE merchant_id=? AND channel=? AND code=?');
+  const next = db.prepare("SELECT code FROM whatsapp_group_invites WHERE merchant_id=? AND channel=? AND state IN ('pending','rate_limited','not_sent') ORDER BY CASE WHEN state='pending' THEN 1 ELSE 0 END, updated_at,rowid LIMIT 1");
   const tag = db.prepare('INSERT INTO whatsapp_group_labels VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING');
 
   app.get(base, action, async req => {
     const filter = account(req);
     const counts = db.prepare('SELECT state,COUNT(*) AS total FROM whatsapp_group_invites WHERE merchant_id=? AND channel=? GROUP BY state').all(...filter);
-    const recent = db.prepare("SELECT code,state,name FROM whatsapp_group_invites WHERE merchant_id=? AND channel=? AND state!='pending' ORDER BY updated_at DESC,rowid DESC LIMIT 30").all(...filter);
-    return { enabled: Boolean(enabled.get(...filter)?.enabled), counts: Object.fromEntries(counts.map(row => [row.state, row.total])), recent };
+    const offset = z.coerce.number().int().min(0).max(100000).default(0).parse(req.query.offset);
+    const recent = db.prepare("SELECT code,state,name,detail FROM whatsapp_group_invites WHERE merchant_id=? AND channel=? AND state!='pending' ORDER BY updated_at DESC,rowid DESC LIMIT 30 OFFSET ?").all(...filter, offset);
+    return { enabled: Boolean(enabled.get(...filter)?.enabled), counts: Object.fromEntries(counts.map(row => [row.state, row.total])), recent, more: counts.some(row => row.state !== 'pending') && counts.filter(row => row.state !== 'pending').reduce((sum, row) => sum + row.total, 0) > offset + 30 };
   });
   app.post(base, action, async req => {
     const filter = account(req);
@@ -93,21 +99,16 @@ export function registerWhatsAppGroupImport(app, { root, store, channel, action,
         try { channel.start(id); } catch { /* A server connection slot is not available yet. */ }
       }
       if (state !== 'connected' || channel.identity(id) !== job.channel) continue;
-      const mark = (state, name = null) => setState.run(state, name, Date.now(), ...filter, item.code);
+      const mark = (state, name = null, detail = null) => setState.run(state, name, detail, Date.now(), ...filter, item.code);
       mark('processing');
       let joined;
       try { joined = await channel.join(id, item.code); }
-      catch (error) {
-        const code = error.output?.statusCode;
-        if (code === 429) {
-          mark('pending');
-          setEnabled.run(0, ...filter);
-        } else {
-          mark([400, 404, 410].includes(code) ? 'unavailable' : 'unconfirmed');
-        }
+      catch (error) { joined = joinError(error); }
+      if (joined?.state !== 'joined') {
+        mark(joined?.state || 'reply_without_membership', joined?.name, joined?.detail);
+        if (['rate_limited', 'not_sent', 'transport_error'].includes(joined?.state)) setEnabled.run(0, ...filter);
         return;
       }
-      if (!joined?.id) { mark('unconfirmed'); return; }
       const categories = groupCategories(joined.name || '');
       tag.run(...filter, joined.id, categories.city, categories.topic);
       try {
@@ -115,7 +116,7 @@ export function registerWhatsAppGroupImport(app, { root, store, channel, action,
         await channel.archive(id, joined.id, true);
         mark('archived', joined.name);
       } catch {
-        mark('archive_unconfirmed', joined.name);
+        mark('archive_unconfirmed', joined.name, 'Вступление подтверждено. WhatsApp не подтвердил архивацию.');
       }
       return;
     }

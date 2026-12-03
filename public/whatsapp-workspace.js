@@ -12,6 +12,7 @@ let busy = false;
 let qrUrl;
 let directChannel = false;
 let importTimer;
+let importOffset = 0;
 const recipients = new Set();
 
 async function api(path = '', method = 'GET', body, binary = false) {
@@ -286,31 +287,49 @@ submit('join', async form => {
     results.append(item);
     try {
       const result = await api('/join', 'POST', { link });
-      item.append(' · ' + ({ archived: 'В архиве', archive_unconfirmed: 'Вступление подтверждено, архивирование не подтверждено', unconfirmed: 'Вступление не подтверждено. Проверьте группу в WhatsApp.' }[result.state]));
+      item.append(' · ' + (importStates[result.state] || result.state) + (result.detail ? ' · ' + result.detail : ''));
     } catch (error) { item.append(' · ' + error.message); }
   }
   await refresh();
 });
 const importStates = {
-  pending: 'в очереди', processing: 'в работе', archived: 'в архиве',
-  archive_unconfirmed: 'архивирование не подтверждено', unconfirmed: 'вступление не подтверждено',
-  unavailable: 'приглашение недоступно'
+  pending: 'В очереди · запрос не отправлен',
+  processing: 'Запрос обрабатывается',
+  archived: 'Вступление подтверждено · в архиве',
+  archive_unconfirmed: 'Вступление подтверждено · архивация не подтверждена',
+  approval_requested: 'Заявка отправлена · ожидает одобрения',
+  not_sent: 'Запрос не отправлен',
+  transport_error: 'Ошибка связи · ответ WhatsApp не получен',
+  rate_limited: 'WhatsApp сообщил об ограничении · очередь на паузе',
+  group_full: 'В группе нет свободных мест',
+  rejected: 'WhatsApp отклонил запрос',
+  reply_without_membership: 'WhatsApp ответил без подтверждения участия или заявки',
+  interrupted: 'Попытка прервана перезапуском сервера',
+  unavailable: 'Приглашение недоступно',
+  unconfirmed: 'Старая попытка · причина не сохранена'
 };
 
 async function importStatus() {
   clearTimeout(importTimer);
-  const { enabled, counts, recent } = await api('/group-import');
-  get('import-progress').textContent = Object.entries(importStates)
-    .map(([state, label]) => label + ' · ' + (counts[state] || 0)).join('  |  ');
+  const { enabled, counts, recent, more } = await api('/group-import?offset=' + importOffset);
+  const summary = Object.entries(importStates).filter(([state]) => counts[state])
+    .map(([state, label]) => label + ': ' + counts[state]);
+  get('import-progress').textContent = summary.join('  |  ') || 'Очередь пуста.';
   get('import-recent').replaceChildren(...recent.map(item =>
-    text('li', (item.name || 'Приглашение …' + item.code.slice(-6)) + ' · ' + importStates[item.state])
+    text('li', (item.name || 'Приглашение …' + item.code.slice(-6)) + ' · ' +
+      (importStates[item.state] || item.state) + (item.detail ? ' · ' + item.detail : ''))
   ));
-  get('import-start').hidden = enabled || !counts.pending;
+  get('import-start').hidden = enabled || !(counts.pending || counts.rate_limited || counts.not_sent);
   get('import-pause').hidden = !enabled;
-  if (enabled && view === 'groups') {
+  get('import-previous').hidden = importOffset === 0;
+  get('import-next').hidden = !more;
+  if (enabled && view === 'groups' && importOffset === 0) {
     importTimer = setTimeout(() => importStatus().catch(error => { notice.textContent = error.message; }), 8000);
   }
 }
+
+get('import-previous').onclick = () => run(async () => { importOffset = Math.max(0, importOffset - 30); await importStatus(); });
+get('import-next').onclick = () => run(async () => { importOffset += 30; await importStatus(); });
 
 submit('import-file', async form => {
   const file = form.elements.invites.files[0];
@@ -333,6 +352,7 @@ submit('import-file', async form => {
   }
   notice.textContent = 'Добавлено в очередь: ' + added + '. Приглашений в файле: ' + items.length + '.';
   form.reset();
+  importOffset = 0;
   await importStatus();
 });
 

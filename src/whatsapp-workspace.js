@@ -159,7 +159,9 @@ export function registerWhatsAppWorkspace(app, { store, config, member, backgrou
     const connected = direct(id);
     const token = connected ? null : tokenFor(req);
     const invite_code = new URL(link).pathname.slice(1);
-    const result = connected ? { group_id: (await withChannel(() => channel.join(id, invite_code)))?.id } :
+    const directResult = connected ? await channel.join(id, invite_code) : null;
+    if (directResult && directResult.state !== 'joined') return directResult;
+    const result = connected ? { group_id: directResult.id } :
       await provider(token, '/groups', { method: 'PUT', body: { invite_code } });
     const group = groupId.safeParse(result.id ?? result.group_id ?? result.group?.id);
     if (!group.success) return { state: 'unconfirmed' };
