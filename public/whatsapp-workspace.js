@@ -102,11 +102,20 @@ function options(select, values) {
   select.value = [...select.options].some(option => option.value === current) ? current : '';
 }
 
+function matchingGroups(city = get('city').value, topic = get('topic').value) {
+  return groups.filter(group => (!city || group.city === city) && (!topic || group.topic === topic));
+}
+
+function updateRecipientCount() {
+  const count = recipients.size;
+  get('selected-groups').textContent = 'Выбрано групп: ' + count + (count > 20 ? '. За одну отправку можно выбрать до 20.' : '');
+  get('clear-group-selection').hidden = count === 0;
+}
+
 function renderRecipients() {
   options(get('city'), groups.map(group => group.city));
   options(get('topic'), groups.map(group => group.topic));
-  const filtered = groups.filter(group => (!get('city').value || group.city === get('city').value) &&
-    (!get('topic').value || group.topic === get('topic').value));
+  const filtered = matchingGroups();
   get('recipients').replaceChildren(...filtered.map(group => {
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
@@ -114,14 +123,15 @@ function renderRecipients() {
     checkbox.onchange = () => {
       if (checkbox.checked) recipients.add(group.id);
       else recipients.delete(group.id);
-      get('selected-groups').textContent = 'Выбрано групп: ' + recipients.size;
+      updateRecipientCount();
     };
     const label = document.createElement('label');
     label.append(checkbox, group.name);
     return label;
   }));
   if (!filtered.length) get('recipients').append(text('p', 'Групп в этом списке пока нет.'));
-  get('selected-groups').textContent = 'Выбрано групп: ' + recipients.size;
+  updateRecipientCount();
+  get('select-all-groups').hidden = filtered.length === 0 && groupNext === null;
   get('more-groups').hidden = groupNext === null;
 }
 
@@ -251,6 +261,23 @@ get('refresh').onclick = () => run(async () => {
 get('search').oninput = renderList;
 get('city').onchange = renderRecipients;
 get('topic').onchange = renderRecipients;
+get('select-all-groups').onclick = () => run(async () => {
+  const city = get('city').value;
+  const topic = get('topic').value;
+  while (groupNext !== null) {
+    const offset = groupNext;
+    await loadGroups(offset);
+    if (groupNext !== null && groupNext <= offset) throw new Error('Не удалось загрузить все группы.');
+  }
+  const matching = matchingGroups(city, topic);
+  recipients.clear();
+  for (const group of matching) recipients.add(group.id);
+  renderRecipients();
+});
+get('clear-group-selection').onclick = () => run(() => {
+  recipients.clear();
+  renderRecipients();
+});
 get('more').onclick = () => run(async () => {
   if (view === 'groups') await loadGroups(groupNext);
   else await loadChats(chatNext);
