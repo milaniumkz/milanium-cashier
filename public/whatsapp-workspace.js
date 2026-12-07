@@ -12,6 +12,9 @@ let busy = false;
 let qrUrl;
 let directChannel = false;
 let importTimer;
+let campaignTimer;
+let campaignId;
+let campaignAttempt;
 let importOffset = 0;
 const recipients = new Set();
 
@@ -108,7 +111,7 @@ function matchingGroups(city = get('city').value, topic = get('topic').value) {
 
 function updateRecipientCount() {
   const count = recipients.size;
-  get('selected-groups').textContent = 'Выбрано групп: ' + count + (count > 20 ? '. За одну отправку можно выбрать до 20.' : '');
+  get('selected-groups').textContent = 'Выбрано групп: ' + count;
   get('clear-group-selection').hidden = count === 0;
 }
 
@@ -138,7 +141,10 @@ function renderRecipients() {
 async function refresh() {
   if (view === 'groups' || view === 'compose') await loadGroups();
   else await loadChats();
-  if (view === 'compose') renderRecipients();
+  if (view === 'compose') {
+    renderRecipients();
+    await campaignStatus();
+  }
   else renderList();
   if (selected && view !== 'compose') {
     const item = (view === 'groups' ? groups : chats).find(item => item.id === selected.id);
@@ -392,23 +398,50 @@ get('import-pause').onclick = () => run(async () => {
   await importStatus();
 });
 
+const campaignStates = {
+  queued: 'В очереди', sending: 'Передаётся в WhatsApp', accepted: 'Принято WhatsApp',
+  unknown: 'Результат неизвестен'
+};
+
+async function campaignStatus() {
+  clearTimeout(campaignTimer);
+  const { campaign } = await api('/campaigns');
+  campaignId = campaign?.id;
+  get('campaign-pause').hidden = campaign?.state !== 'queued';
+  get('campaign-resume').hidden = campaign?.state !== 'paused';
+  get('campaign-progress').textContent = campaign ? [
+    { queued: 'Рассылка в работе', paused: 'Рассылка на паузе', finished: 'Очередь обработана' }[campaign.state],
+    ...Object.entries(campaign.counts).map(([state, count]) => campaignStates[state] + ': ' + count)
+  ].join(' · ') : '';
+  get('campaign-results').replaceChildren(...(campaign?.results || []).map(item =>
+    text('li', item.name + ' · ' + campaignStates[item.state] + (item.detail ? ' · ' + item.detail : ''))));
+  if (view === 'compose' && campaign?.state === 'queued') {
+    campaignTimer = setTimeout(() => campaignStatus().catch(error => { notice.textContent = error.message; }), 8000);
+  }
+}
+
+for (const [button, resume] of [['campaign-pause', false], ['campaign-resume', true]]) {
+  get(button).onclick = () => run(async () => {
+    await api('/campaigns/' + encodeURIComponent(campaignId), 'PUT', { run: resume });
+    await campaignStatus();
+  });
+}
+
 submit('campaign', async form => {
   const destinations = [...recipients];
-  if (!destinations.length || destinations.length > 20) throw new Error('Выберите от 1 до 20 групп.');
+  if (!destinations.length) throw new Error('Выберите группы для рассылки.');
   const body = await payload(form);
-  if (!confirm('Отправить сообщение в ' + destinations.length + ' групп?')) return;
-  const results = get('campaign-results');
-  results.replaceChildren();
-  for (const id of destinations) {
-    const item = text('li', groups.find(group => group.id === id)?.name || id);
-    results.append(item);
-    try {
-      await api(route(id) + '/send', 'POST', body);
-      recipients.delete(id);
-      item.append(' · Принято к отправке');
-    } catch (error) { item.append(' · ' + error.message); }
-  }
+  if (!confirm('Поставить в очередь рассылку в ' + destinations.length + ' групп?')) return;
+  const input = { group_ids: destinations, body };
+  const signature = JSON.stringify(input);
+  if (campaignAttempt?.signature !== signature) campaignAttempt = { id: crypto.randomUUID(), signature };
+  await api('/campaigns', 'POST', { ...input, id: campaignAttempt.id });
+  campaignAttempt = undefined;
+  recipients.clear();
+  form.reset();
   renderRecipients();
+  notice.textContent = 'Поставлено в очередь: ' + destinations.length + ' групп.';
+  await campaignStatus();
 });
 document.querySelector('[data-view="chats"]').setAttribute('aria-pressed', 'true');
 run(configure);

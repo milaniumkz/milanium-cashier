@@ -61,8 +61,10 @@
 </div><p id="selected-groups" role="status"></p><div id="recipients"></div><button type="button" id="more-groups" class="secondary" hidden>Загрузить ещё группы</button></fieldset>
 <label>Текст<textarea name="text" maxlength="4000"></textarea></label>
 <label>Фото<input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
-<button class="primary">Отправить выбранным группам</button>
+<button class="primary">Поставить выбранные группы в очередь</button>
 </form>
+<p id="campaign-progress" role="status"></p>
+<div class="wa-actions"><button type="button" id="campaign-pause" class="secondary" hidden>Пауза</button><button type="button" id="campaign-resume" class="secondary" hidden>Продолжить рассылку</button></div>
 <ol id="campaign-results"></ol>
 </section>
 </section>

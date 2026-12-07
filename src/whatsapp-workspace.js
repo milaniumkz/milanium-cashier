@@ -1,3 +1,4 @@
+import { registerWhatsAppCampaigns } from './whatsapp-campaigns.js';
 import { groupCategories, registerWhatsAppGroupImport } from './whatsapp-group-import.js';
 import { createWhatsAppChannel } from './whatsapp-channel.js';
 import { z } from 'zod';
@@ -70,8 +71,7 @@ export function registerWhatsAppWorkspace(app, { store, config, member, backgrou
     reply.header('Cache-Control', 'no-store');
   };
   const saved = merchant => db.prepare('SELECT secret FROM whatsapp_workspaces WHERE merchant_id=?').get(merchant);
-  const tokenFor = req => {
-    const id = req.company.id;
+  const legacyToken = id => {
     if (channel.status(id).state !== 'disconnected') {
       throw new AppError('WHATSAPP_NOT_CONNECTED', 'Возобновите подключение WhatsApp по QR.', 409);
     }
@@ -79,6 +79,7 @@ export function registerWhatsAppWorkspace(app, { store, config, member, backgrou
     if (!connection) throw new AppError('WHATSAPP_NOT_CONFIGURED', 'Сохраните токен канала Whapi.Cloud.', 409);
     return unseal(connection.secret, config.key, scope(id));
   };
+  const tokenFor = req => legacyToken(req.company.id);
   const withChannel = async operation => {
     try { return await operation(); }
     catch (error) {
@@ -89,8 +90,46 @@ export function registerWhatsAppWorkspace(app, { store, config, member, backgrou
   const action = { preHandler: owner };
   const rate = { preHandler: owner, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } };
 
+  async function sendLegacy(token, to, { text, image }) {
+    const body = image ? { to, media: image, caption: text } : { to, body: text };
+    const result = await provider(token, '/messages/' + (image ? 'image' : 'text'), { method: 'POST', body });
+    if (result.sent === false) throw new AppError('WHATSAPP_SEND_FAILED', 'Whapi.Cloud не подтвердил отправку.', 502);
+  }
+
+  function campaignConnection(id, { resume = false } = {}) {
+    const state = channel.status(id).state;
+    if (state === 'connected') return {
+      key: channel.identity(id),
+      groups: () => withChannel(() => channel.groups(id)),
+      send: (to, { text, image }) => channel.send(id, to, text, image)
+    };
+    if (state === 'offline' && resume) {
+      try { channel.start(id); } catch { /* Wait for a connection slot. */ }
+    }
+    if (state !== 'disconnected' || !saved(id)) return null;
+    const token = legacyToken(id);
+    return {
+      key: hash(token),
+      async groups() {
+        const groups = [];
+        for (let offset = 0; offset < 5000; offset += 100) {
+          const result = await provider(token, '/groups?count=100&offset=' + offset);
+          const batch = result.groups || [];
+          groups.push(...batch.map(group => ({ id: group.id, name: group.name || group.subject })));
+          if (batch.length < 100) break;
+        }
+        return groups;
+      },
+      send: (to, content) => sendLegacy(token, to, content)
+    };
+  }
+
   const closeImport = registerWhatsAppGroupImport(app, { root, store, channel, action, background });
-  app.addHook('onClose', async () => { await closeImport(); channel.close(); });
+  const closeCampaigns = registerWhatsAppCampaigns(app, { root, store, action, connection: campaignConnection, background, message, groupId });
+  app.addHook('onClose', async () => {
+    await Promise.all([closeImport(), closeCampaigns()]);
+    channel.close();
+  });
 
   app.get(root, action, async req => {
     const id = req.company.id;
@@ -201,9 +240,7 @@ export function registerWhatsAppWorkspace(app, { store, config, member, backgrou
       await withChannel(() => channel.send(req.company.id, to, text, image));
       return { accepted: true };
     }
-    const body = image ? { to, media: image, caption: text } : { to, body: text };
-    const result = await provider(tokenFor(req), '/messages/' + (image ? 'image' : 'text'), { method: 'POST', body });
-    if (result.sent === false) throw new AppError('WHATSAPP_SEND_FAILED', 'Whapi.Cloud не подтвердил отправку.', 502);
+    await sendLegacy(tokenFor(req), to, { text, image });
     return { accepted: true };
   });
 }
